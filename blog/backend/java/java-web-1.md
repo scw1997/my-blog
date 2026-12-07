@@ -731,7 +731,7 @@ public interface UserMapper {
         }
     }
     ```
-    :::
+  :::
 ### Controller获取请求参数
 
 根据场景不同，共有以下几种方式可供选择
@@ -825,7 +825,176 @@ public Order getOrder(
     // userId = 1001, orderId = "2024"
 }
 ```
+```java [@RequestHeader]
+//此种方式适合用于获取请求Header中的数据。
 
+//获取单个header字段
+@GetMapping("/test")
+public String test(@RequestHeader("Authorization") String auth) {
+    return "token: " + auth;
+}
+
+//获取多个header字段
+@GetMapping("/test")
+public String test(
+        //@RequestHeader 默认 required = true，Header 不存在会抛 400 Bad Request。设为 false 或用 defaultValue 可避免
+        @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
+        @RequestHeader(value = "X-Tenant", defaultValue = "default") String tenant) {
+    return traceId + " / " + tenant;
+}
+
+//一次性获取所有 Header
+@GetMapping("/test")
+public String test(@RequestHeader HttpHeaders headers) {
+    String auth = headers.getFirst("Authorization");
+    List<String> accepts = headers.get("Accept");
+    return auth + " | " + accepts;
+}
+
+//传统 Servlet 方式获取请求头
+public String test(HttpServletRequest request) {
+    // 单个值
+    String auth = request.getHeader("Authorization");
+
+    // 多个值
+    Enumeration<String> accepts = request.getHeaders("Accept");
+
+    return auth;
+}
+```
+:::
+
+#### 扩展：控制实体类字段的返回和接收
+
+Spring Boot 默认用 Jackson 做 JSON 序列化，很多场景下例如我们需要控制"某实体类的某些字段不返给前端"，这涉及实体类序列化的控制，有以下几种方式：
+
+:::code-group
+```java [@JsonProperty（推荐）]
+// @JsonProperty(access = WRITE_ONLY)——"能收不能返"
+// @JsonProperty(access = READ_ONLY)——"能返不能收"
+
+//前端 POST 传 password → Jackson 能反序列化到字段（注册/登录正常）。
+//后端返回 User → password 不出现在 JSON 里。
+
+public class User {
+    private String username;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String password;   // 反序列化能接收，序列化不输出
+}
+
+```
+```java [@JsonIgnore]
+
+//@JsonIgnore 对序列化和反序列化都生效。
+// 如果你用同一个 User 接收前端传参，前端传的 password 会被静默丢弃，导致"注册/登录收不到密码"。
+
+public class User {
+    private String username;
+
+    @JsonIgnore   // 序列化不输出，反序列化也不接收
+    private String password;
+}
+```
+```java [@JsonView]
+//同一对象，不同接口输出不同字段
+
+public class User {
+    public interface PublicView {}                        // 对外
+    public interface InternalView extends PublicView {}   // 内部
+
+    private Long id;
+
+    @JsonView(PublicView.class)
+    private String username;
+
+    @JsonView(InternalView.class)   // 只有 InternalView 才输出
+    private String email;
+
+    @JsonView(InternalView.class)
+    private String phone;
+}
+
+//Controller指定视图
+
+// 对外接口：只输出 username
+@JsonView(User.PublicView.class)
+@GetMapping("/users/{id}")
+public User getPublic(@PathVariable Long id) { ... }
+
+// 内部接口：输出 username + email + phone
+@JsonView(User.InternalView.class)
+@GetMapping("/admin/users/{id}")
+public User getInternal(@PathVariable Long id) { ... }
+```
+```java [@JsonInclude(NON_NULL)]
+//null 字段不输出
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public class User {
+    private String username;
+    private String nickname;   // 为 null 时不输出
+}
+
+//也可以全局配置（application.yml）：
+spring:
+  jackson:
+    default-property-inclusion: non_null
+```
+```java [VO / DTO 分离]
+//方式特点：
+//白名单安全：新增敏感字段不会"自动泄露"，因为 VO 里压根没有。
+// 契约稳定：接口契约由 VO 定义，不随 Entity（表结构）变化。
+// 校验/文档清晰：VO 只含该接口需要的字段，Swagger 文档干净。
+
+// Entity：映射数据库，完整保留
+public class User {
+    private Long id;
+    private String username;
+    private String passwordHash;
+    private Integer status;
+    private String role;
+    private LocalDateTime createdAt;
+}
+
+// VO：只含要返给前端的字段
+public class UserVO {
+    private Long id;
+    private String username;
+    // 没有 passwordHash、status、role —— 从类型层面就不存在
+}
+
+//Controller
+
+@GetMapping("/users/{id}")
+public UserVO get(@PathVariable Long id) {
+    User user = userService.getById(id);
+    return UserConverter.toVO(user);   // Entity → VO
+}
+
+//转换器
+public class UserConverter {
+
+    public static UserVO toVO(User user) {
+        if (user == null) {
+            return null;
+        }
+        UserVO vo = new UserVO();
+        vo.setId(user.getId());
+        vo.setUsername(user.getUsername());
+        vo.setNickname(user.getNickname());
+        vo.setCreatedAt(user.getCreatedAt());
+        return vo;
+    }
+
+    public static List<UserVO> toVOList(List<User> users) {
+        if (users == null || users.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return users.stream().map(UserConverter::toVO).collect(Collectors.toList());
+    }
+}
+```
 :::
 
 ### 控制反转和依赖注入
@@ -3574,6 +3743,29 @@ userMapper.update(null, wrapper); // 第一个参数传 null，表示所有更�
 
 :::
 
+**踩坑示例：查询用户名或者邮箱与前端传递过来的username匹配并且密码与传递过来的password匹配的用户**
+
+错误写法：
+```java
+//错误写法
+ w.eq(User::getUsername, username) // [!code error]
+                       .or()  // [!code error]
+                       .eq(User::getEmail, username) // [!code error]
+                       .eq(User::getPassword, password); // [!code error]
+// 对应sql：WHERE username = 'alice' OR email = 'alice' AND password = 'xxx'
+// 由于 SQL 中 AND 优先级高于 OR，实际语义是：WHERE username = 'alice' OR (email = 'alice' AND password = 'xxx')
+// 这意味着用用户名登录时，密码条件完全不生效！只要用户名存在，随便什么密码都能查到记录。
+
+
+//正确写法：
+wrapper.and(w -> w.eq(User::getUsername, username)  //[!code ++]
+                  .or()                             //[!code ++]
+                  .eq(User::getEmail, username))    //[!code ++]
+       .eq(User::getPassword, password);            //[!code ++]
+       
+//对应sql：WHERE (username = 'alice' OR email = 'alice') AND password = 'xxx'
+//括号把 OR 组包成整体，再和密码做 AND，语义正确：用户名或邮箱匹配，且密码正确。
+```
 
 :::tip 最佳实践
 日常开发中，强烈推荐`使用Lambda系列而不是Query系列`，因为它可以避免字段名写错导致的编译期无法发现的 Bug。
