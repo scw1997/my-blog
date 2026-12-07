@@ -1413,6 +1413,7 @@ mybatis-plus:
       # 全局主键策略：AUTO(数据库自增), ASSIGN_ID(雪花算法), INPUT(手动输入)
       id-type: auto
       # 逻辑删除配置（此配置是全局配置，而使用@TableLogic来定义逻辑删除是局部配置）
+      # 方便控制mybatis plus查询数据时通过逻辑删除字段来过滤数据（即已经逻辑删除的数据不要查询）
       logic-delete-field: is_delete  # 逻辑删除的字段名
       logic-delete-value: 1        #  逻辑已删除时的值（默认为 1）
       logic-not-delete-value: 0    # 逻辑未删除的值（默认为 0）
@@ -3913,50 +3914,66 @@ userService.remove(wrapper);
 :::warning IService使用注意
 - `IService<T>`、`ServiceImpl<M, T>` 以及你的 Mapper 接口 `BaseMapper<T>` 中的泛型 T 必须完全相同。
 - saveBatch、updateBatchById 等方法内部已经加了事务 `@Transactional` 注解。但如果你在自定义的 Service 方法中调用了它们，且该方法包含其他数据库操作，务必在你的自定义方法上加上 @Transactional(rollbackFor = Exception.class)，确保批量操作失败时能够整体回滚。
-
 :::
 
 ### JSON处理
 
+当数据库表中某个字段的类型为JSON（包含多层嵌套的数组对象）时，例如示例：
+```json
+[
+  {"province": "广东", "city": "深圳", "detail": "科技园路 1 号", "isDefault": true},
+  {"province": "湖南", "city": "长沙", "detail": "麓谷大道 9 号", "isDefault": false}
+]
+```
+在 Java 实体中，是没有JSON这种类型的，只能写为String（本质是json格式的字符串）。
+
+你希望这个字段被直接映射为 `List<AddressDTO>`，而不是在代码里手动 `ObjectMapper.readValue`来去处理。
+
 MyBatis-Plus 通过类型处理器（TypeHandler）来实现 Java 对象与数据库 JSON 字符串之间的自动转换。
 
-实体类配置：
-```java
-
-import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
-import lombok.Data;
-
+:::code-group
+```java [实体类配置]
 @Data
-@TableName(value = "user", autoResultMap = true) // 必须开启 autoResultMap
+@TableName(value = "user", autoResultMap = true) // ⭐ 关键，必须开启
 public class User {
+
     private Long id;
     private String name;
-
-    // 使用 Jackson 处理器，将数据库的 JSON 字符串自动转为 OtherInfo 对象
-    @TableField(typeHandler = JacksonTypeHandler.class)
-    private OtherInfo otherInfo; 
+    
+    //将数据库对应的addressList字段自动处理成List<AddressDTO>类型
+    @TableField(value = "address_list", typeHandler = JacksonTypeHandler.class)
+    private List<AddressDTO> addressList;
 }
 ```
-自定义SQL的XML配置：
-
-```xml
-<!--在 Mapper XML 中写了自定义 SQL，需要手动指定 resultMap 和 typeHandler：-->
-<!-- 定义 resultMap -->
-<resultMap id="UserResultMap" type="com.example.entity.User">
-    <id column="id" property="id"/>
-    <result column="name" property="name"/>
-    <!-- 指定 JSON 字段的 typeHandler -->
-    <result column="other_info" property="otherInfo" 
-            typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
-</resultMap>
-
-<!-- 使用 resultMap -->
-<select id="selectUserById" resultMap="UserResultMap">
-    SELECT id, name, other_info FROM user WHERE id = #{id}
-</select>
+```java [实体类AddressDTO]
+@Data
+public class AddressDTO {
+    private String province;
+    private String city;
+    private String detail;
+    private Boolean isDefault;
+}
 ```
+:::
+然后当写入或查询时：
+
+:::code-group
+```java [写入]
+//插入时，JacksonTypeHandler 会自动把 List<AddressDTO> 序列化为 JSON 字符串，写入 address_list 列。
+
+User user = new User();
+user.setName("张三");
+user.setAddressList(List.of(addressDTO1, addressDTO2));
+userMapper.insert(user);
+```
+```java [查询]
+//自动反序列化
+
+User user = userMapper.selectById(1L);
+// user.getAddressList() 直接得到 List<AddressDTO>，而不是 JSON 字符串
+```
+:::
+
 
 ### 分页插件
 
