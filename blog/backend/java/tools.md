@@ -119,7 +119,10 @@ public final class Jwt {
 
 ## 跨域解决
 
-```java
+:::code-group
+```java  [方案1（推荐）]
+//集成 Spring Security的官方推荐方案
+
 package com.scw.scrowlifebackend.bean;
 
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -157,7 +160,27 @@ public class CorsFilterConfig {
 }
 
 ```
+```java [方案二]
+// WebMvcConfigurer 全局配置（MVC 层）
 
+//注意：它的执行时机在 DispatcherServlet 内部。如果请求在进入 MVC 之前就被其他组件（如 Spring Security 的过滤器链）拦截并直接返回了响应（例如 401 未认证），那么这次响应的 CORS 头根本不会被添加，浏览器依然会报跨域错误。
+
+// 适用场景：未集成 Spring Security 的纯 MVC 应用，需要统一配置全局跨域策略。
+
+@Configuration
+public class GlobalCorsConfig implements WebMvcConfigurer {
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**") // 对所有路径生效
+                .allowedOriginPatterns("*") // 允许所有源（动态回写，兼容凭证）
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                .allowedHeaders("*")
+                .allowCredentials(true)
+                .maxAge(3600);
+    }
+}
+```
+:::
 ## 接口统一拦截校验
 
 :::code-group
