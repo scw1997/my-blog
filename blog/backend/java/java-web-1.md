@@ -952,7 +952,8 @@ public class User {
     private Long id;
     private String username;
     private String passwordHash;
-    private Integer status;
+    //默认值只在数据库插入时生效，获取时不生效    
+    private Integer status=1;
     private String role;
     private LocalDateTime createdAt;
 }
@@ -3617,25 +3618,51 @@ public class User {
 //当实体类的某个字段是枚举类型时，告诉框架是将枚举的 name() 存入数据库，还是存入枚举类中自定义的某个属性（如 code）。
 
 import com.baomidou.mybatisplus.annotation.EnumValue;
+import com.fasterxml.jackson.annotation.JsonValue;
+import lombok.Getter;
 
-public enum Gender {
-    MALE("M", "男"),
-    FEMALE("F", "女");
+@Getter
+public enum ArticleStatus {
 
-    private final String code;
-    private final String description;
+    DRAFT(0, "草稿"),
+    PUBLISHED(1, "已发布"),
+    OFFLINE(2, "已下架"),
+    DELETED(3, "已删除");
 
-    Gender(String code, String description) {
+    @EnumValue          // 告诉 MyBatis-Plus：数据库里存这个值
+    private final int code;
+
+    @JsonValue          // 告诉 Jackson：API 返回时序列化为这个值
+    private final String label; //或者code
+
+    ArticleStatus(int code, String label) {
         this.code = code;
-        this.description = description;
-    }
-
-    // 指定将 code 的值（"M" 或 "F"）存入数据库，而不是枚举名（"MALE"）
-    @EnumValue
-    public String getCode() {
-        return code;
+        this.label = label;
     }
 }
+
+//实体类字段使用Enum类型
+public class Article {
+    private Long id;
+    private String title;
+
+    // 直接用枚举，不用 Integer
+    private ArticleStatus status;
+
+    // 可选：如果想让数据库默认值也生效，配 @TableField
+    // @TableField("status")
+    // private ArticleStatus status;
+}
+//业务代码相关示例：
+// 判断
+if (article.getStatus() == ArticleStatus.PUBLISHED) {
+        // 只有已发布才允许评论
+        }
+// 赋值
+article.setStatus(ArticleStatus.OFFLINE);
+
+// 遍历所有状态给前端下拉框
+ArticleStatus[] all = ArticleStatus.values();
 ```
 
 :::

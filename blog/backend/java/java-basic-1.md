@@ -471,6 +471,7 @@ public enum Gender {
         this.code = code;
     }
 
+    //设置API返回时序列化为哪个值（即返给前端）
     @JsonValue
     public int getCode() {
         return code;
