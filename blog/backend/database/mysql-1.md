@@ -173,7 +173,7 @@ CREATE TABLE users (
 | `VARCHAR(n)` | 65,535 字节 | `可变长度`，节省空间，n表示最多占用的字符空间 | 最常用（用户名、标题等）        |
 | `TINYTEXT` | 255 字节 | —                      |          —           |
 | `TEXT` | 65,535 字节（≈64KB） | —                      |  博客正文、评论                   |
-| MEDIUMTEXT | 16MB | —                      | —                   |
+| `MEDIUMTEXT` | 16MB | —                      | —                   |
 | LONGTEXT | 4GB | —                      | 小说、日志等超大文本          |
 | ENUM | — | —                      | 枚举值，可指定 |
 | SET | — | —                      | 枚举值，可指定多个 |

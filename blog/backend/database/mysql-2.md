@@ -246,8 +246,8 @@ CREATE INDEX idx_name_age ON users(name, age);
 -- 4.全文索引
 -- 只能对 CHAR、VARCHAR、TEXT 类型的列创建全文索引。
 -- 建议只用于大段文本的模糊搜索（如博客、评论），需要搜索特定单词、短语或进行相关性排序的场景。
--- 不要用 LIKE '%xxx%' 做全文搜索（性能极差），改用全文索引。
--- 中文分词需额外处理（MySQL 默认按空格/标点分词，对中文不友好，可配合 Elasticsearch）。
+-- 不要用 LIKE '%xxx%' 做全文搜索（性能极差），改用全文索引（需配合MATCH/AGAINST语法）。
+-- 中文分词需额外处理（MySQL 默认按空格/标点分词，对中文不友好，可配合ngram 解析器或 Elasticsearch）。
 -- 对单个字段建全文索引
 CREATE FULLTEXT INDEX idx_content ON articles (content);
 
@@ -374,7 +374,7 @@ SELECT * FROM tb_user IGNORE INDEX(idx_user_pro) WHERE profession = '软件工�
 - 列更新不频繁（频繁则维护成本高）
 ```sql
 -- =============================================
--- 1. 分类表（圈/区 两级）
+-- 1. 文章行业分类表（圈/区 两级）
 -- =============================================
 CREATE TABLE article_category (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -389,9 +389,11 @@ CREATE TABLE article_category (
     article_count INT UNSIGNED    NOT NULL DEFAULT 0 COMMENT '冗余：文章数',
     created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    -- PRIMARY KEY是聚簇索引，可用于按 id 精确定位（获取某分类详情、更新/删除某条分类）
     PRIMARY KEY (id),
+    -- UNIQUE KEY是唯一索引，可用于按业务编码查分类详情，以及录入新的分类时，确保编码唯一
     UNIQUE KEY uk_code (code),
-    -- 根据常见查询习惯创建索引。例如查询某圈下的所有区：查询所有的圈/区
+    -- 根据常见查询习惯创建索引。例如查询某圈下的所有区（前端树状图懒加载经典场景）：查询所有的圈/区
     KEY idx_parent_sort (parent_id, sort), 
     KEY idx_level_status_sort (level, status, sort)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章分类';
@@ -430,10 +432,35 @@ CREATE TABLE article_content (
     article_id BIGINT UNSIGNED NOT NULL,
     content    MEDIUMTEXT      NOT NULL COMMENT 'Markdown 或 HTML',
     PRIMARY KEY (article_id)
+    -- 没有创建额外索引，因为文章正文通常只有通过id查询正文内容的场景。
+    -- 如果需要考虑根据关键词搜索文章内容，则可创建全文索引（需配合MATCH/AGAINST语法以及ngram 解析器（中文场景））
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章正文';
 
 ```
 
+:::tip 索引设置核心思路
+- 列出所有高频查询的 SQL；
+
+- 看每个查询的 WHERE（等值/范围）、ORDER BY、SELECT；
+
+- 按"等值列在前 → 范围/排序列在后"拼出联合索引；
+
+- 合并能共用的索引，删除冗余的。
+:::
+
+以 `idx_category_status_created (category_id, status, created_at)` 为例，它对应这条高频 SQL：
+
+```sql
+SELECT * FROM article
+WHERE category_id = ? AND status = 1
+ORDER BY created_at DESC
+LIMIT 20;
+
+```
+
+> 如果写成 (category_id, created_at, status) 会怎样？<br/>
+> WHERE 里 status 的等值条件会"打断" created_at 的连续有序性，MySQL 无法直接用索引顺序满足 ORDER BY created_at，退化成 Using filesort。<br/>
+> 等值列必须全部排在排序列之前，这是联合索引列顺序的第一原则。
 ## 性能分析
 
 ### 查看SQL执行频次
@@ -496,7 +523,7 @@ EXPLAIN 是 MySQL 中用于 分析 SQL 查询执行计划 的核心工具。
 | ref | 与索引比较的列或常量（如 `const` 表示用常量值匹配）                                                                                              |
 | `rows` | `预估需要扫描的行数（越小越好`）                                                                                                           |
 | filtered | 按条件过滤后剩余的百分比（估算）                                                                                                            |
-| `Extra` | 额外信息，常见值：<br>- `Using index`：`覆盖索引（极好）`<br>- Using where：回表过滤<br>- Using filesort：需要额外排序（性能差）<br>- Using temporary：用了临时表（性能差）   |
+| `Extra` | 额外信息，常见值：<br>- `Using index`：`覆盖索引（极好）`<br>- `Using where`：回表过滤<br>- `Using filesort`：需要额外排序（性能差）<br>- Using temporary：用了临时表（性能差）   |
 
 :::tip 覆盖索引
 当你的 SQL 查询所需要的所有字段，都恰好包含在某个索引（通常是联合索引）的 B+ 树中时，MySQL 就可以直接从索引树上返回数据，而不需要再去聚簇索引（主键）中查询完整的行数据。
