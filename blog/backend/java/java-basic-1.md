@@ -2027,20 +2027,7 @@ public class EmailValidator {
 
 从早期的 java.util.Date 和 java.util.Calendar，到 Java 8 引入的全新日期时间 API (java.time 包)
 :::code-group
-```java [旧版]
-import java.util.Date;
 
-public class OldDateExample {
-    public static void main(String[] args) {
-        Date now = new Date(); // 当前时间
-        System.out.println("当前时间: " + now);
-        
-        // 格式化输出（需要 SimpleDateFormat）
-        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        System.out.println("格式化后: " + sdf.format(now));
-    }
-}
-```
 ```java [新版]
 import java.time.*;
 
@@ -2064,8 +2051,22 @@ public class Main {
         
     }
 }
-```
 
+```
+```java [旧版]
+import java.util.Date;
+
+public class OldDateExample {
+    public static void main(String[] args) {
+        Date now = new Date(); // 当前时间
+        System.out.println("当前时间: " + now);
+        
+        // 格式化输出（需要 SimpleDateFormat）
+        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        System.out.println("格式化后: " + sdf.format(now));
+    }
+}
+```
 :::tip 最佳实践
 - `新项目优先使用 Java 8 时间 AI：java.time` 包提供了更清晰、更强大的日期时间处理能力。
 

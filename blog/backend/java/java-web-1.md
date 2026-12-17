@@ -2967,8 +2967,8 @@ public class User {
   private String email;
   private Integer age;
   private Gender gender;
-  private String created_at;
-  private String updated_at;
+  private LocalDateTime createdAt;
+  private LocalDateTime updatedAt;
 
 }
 
@@ -3200,6 +3200,7 @@ class MybatisTestApplicationTests {
 
 
 :::warning 注意
+- 日期时间类的字段推荐使用`LocalDateTime`类型（Java 8 java.time 提供，线程安全 ），如果使用String则无法进行解析运算等操作。
 - MyBatis中关于实体类Enum（如MALE/FEMALE）与数据库数据类型（0|1）的映射转换问题解决：
   ```properties
   # src/main/resources/application.properties
@@ -3563,7 +3564,7 @@ public class User {
 // 常见的主键策略 (IdType)：
 // IdType.AUTO：数据库 ID 自增（需数据库表设置自增）。
 // IdType.ASSIGN_ID：默认策略，使用雪花算法生成全局唯一的 Long 类型 ID，非常适合分布式系统。
-// IdType.INPUT：手动输入主键（由开发者在插入前自行赋值）。
+// IdType.INPUT：手动输入主键（由开发者在插入前自行赋值，例如关联表的Id）。
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;

@@ -271,6 +271,9 @@ CREATE INDEX idx_email_prefix ON users(email(10));
 - 创建索引：`CREATE [UNIQUE | FULLTEXT] INDEX index_name ON table_name (column_name);`
 - 删除索引：`DROP INDEX index_name ON table_name;`
 - 查看索引：`SHOW INDEX FROM table_name;`
+- 创建库表时指定索引：`CREATE TABLE table_name (column_name1, column_name2, ... INDEX index_name (column_name));`
+- 修改库表时指定索引：`ALTER TABLE table_name ADD INDEX index_name (column_name);`
+> 注意：创建/修改库表时指定索引的`INDEX`关键字可以与关键字`KEY`互换，语法是等价的
   :::
 
 ### 索引失效的情况
@@ -363,13 +366,73 @@ SELECT * FROM tb_user IGNORE INDEX(idx_user_pro) WHERE profession = '软件工�
 - **维护成本高**：过多索引增加数据库复杂度，需定期分析和优化。
 
 
-:::tip 适合使用索引的场景
+###  索引适用场景
 
 - 列经常出现在 WHERE、JOIN、ORDER BY、GROUP BY 中；
 - 列的值范围很大，不确定性高（即唯一值多，如邮箱、手机号）；
 - 表数据量大（小表加索引可能反而更慢）并且查询较为频繁。
 - 列更新不频繁（频繁则维护成本高）
-  :::
+```sql
+-- =============================================
+-- 1. 分类表（圈/区 两级）
+-- =============================================
+CREATE TABLE article_category (
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    parent_id     BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '父分类id，圈为0',
+    name          VARCHAR(50)     NOT NULL COMMENT '名称',
+    code          VARCHAR(50)     NOT NULL COMMENT '编码，唯一，用于URL',
+    level         TINYINT         NOT NULL DEFAULT 1 COMMENT '1圈 2区',
+    icon          VARCHAR(200)    DEFAULT NULL,
+    description   VARCHAR(200)    DEFAULT NULL,
+    sort          INT             NOT NULL DEFAULT 0 COMMENT '同级排序，小的在前',
+    status        TINYINT         NOT NULL DEFAULT 1 COMMENT '1启用 0停用',
+    article_count INT UNSIGNED    NOT NULL DEFAULT 0 COMMENT '冗余：文章数',
+    created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_code (code),
+    -- 根据常见查询习惯创建索引。例如查询某圈下的所有区：查询所有的圈/区
+    KEY idx_parent_sort (parent_id, sort), 
+    KEY idx_level_status_sort (level, status, sort)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章分类';
+
+-- =============================================
+-- 2. 文章主表
+-- =============================================
+CREATE TABLE article (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    author_id       BIGINT UNSIGNED NOT NULL COMMENT '作者id',
+    category_id     BIGINT UNSIGNED NOT NULL COMMENT '所属区（level=2）',
+    top_category_id BIGINT UNSIGNED NOT NULL COMMENT '所属圈（冗余，按圈查用）',
+    title           VARCHAR(120)    NOT NULL,
+    summary         VARCHAR(300)    DEFAULT NULL COMMENT '列表页摘要',
+    cover_url       VARCHAR(500)    DEFAULT NULL,
+    status          TINYINT         NOT NULL DEFAULT 0 COMMENT '0草稿 1已发布 2下架 3删除',
+    view_count      INT UNSIGNED    NOT NULL DEFAULT 0,
+    like_count      INT UNSIGNED    NOT NULL DEFAULT 0,
+    comment_count   INT UNSIGNED    NOT NULL DEFAULT 0,
+    collect_count   INT UNSIGNED    NOT NULL DEFAULT 0,
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    -- 根据常见查询习惯创建索引。例如查询作者最近的文章：查询 author_id 和 created_at
+    KEY idx_author_created (author_id, created_at),
+    -- 根据常见查询习惯创建索引。例如查询某个区下已发布文章：查询 category_id、status 和 created_at
+    KEY idx_category_status_created (category_id, status, created_at),
+    -- 根据常见查询习惯创建索引。例如查询某个圈下已发布文章：查询 top_category_id、status 和 created_at
+    KEY idx_top_category_status_created (top_category_id, status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章主表';
+
+-- =============================================
+-- 3. 文章正文（大字段分离）
+-- =============================================
+CREATE TABLE article_content (
+    article_id BIGINT UNSIGNED NOT NULL,
+    content    MEDIUMTEXT      NOT NULL COMMENT 'Markdown 或 HTML',
+    PRIMARY KEY (article_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章正文';
+
+```
 
 ## 性能分析
 
