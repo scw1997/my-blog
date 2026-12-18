@@ -259,7 +259,7 @@ class CalculatorTest {
 - 避免在测试中包含业务逻辑
 :::
 
-### 多模块继承
+### 多模块架构
 
 Maven 的继承机制是其多模块工程管理的基石，它允许**子模块从父 POM 中“遗传”配置**，从而实现全局统一管控与局部灵活定制的平衡。
 
@@ -275,88 +275,337 @@ Maven 的继承机制是其多模块工程管理的基石，它允许**子模块
 | `<repositories>` / `<pluginRepositories>` | 累积继承 | 私有仓库地址 |
 | `<distributionManagement>` | 完全继承 | 发布仓库配置 |
 
-> 注意：父 POM 中直接声明的 `<dependencies>` 会被所有子模块无条件继承。如果父 POM 引入了 spring-boot-starter-web，那么即使是一个纯工具类模块也会被迫携带 Web 相关依赖。这是导致项目臃肿和循环依赖的头号元凶。永远优先使用 `<dependencyManagement>` 做版本仲裁，而非直接声明依赖。
-
 以下元素仅对当前 POM 生效，不会传递给子模块：
 - `<artifactId>、<name>、<description>、<url>`
 - `<packaging>`
 - `<prerequisites>`
 - `<issueManagement>、<ciManagement>`
 
-示例：
+多模块架构目录示例：
 
-```xml
-<!-- 父POM -->
-<properties>
-    <guava.version>33.0.0-jre</guava.version>
-    <my-common.version>${project.version}</my-common.version>
-</properties>
-<dependencyManagement>
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-dependencies</artifactId>
-            <version>3.2.0</version>
-            <type>pom</type>
-            <scope>import</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.google.guava</groupId>
-            <artifactId>guava</artifactId>
-            <version>${guava.version}</version>
-        </dependency>
-    </dependencies>
-</dependencyManagement>
+```text
+community/
+├── pom.xml               # 父 POM
+│
+├── community-common/    # 通用模块。基础工具、统一返回、异常(无业务依赖)
+│   ├── pom.xml
+│   └── src/main/java/com/example/community/common/
+│       ├── exception/
+│       │   ├── BizException.java
+│       │   └── GlobalExceptionHandler.java
+│       ├── result/
+│       │   ├── R.java
+│       │   └── PageResult.java
+│       ├── constant/
+│       └── util/
+|
+├── community-article/    # 业务模块（文章相关）
+│   ├── pom.xml
+│   └── src/main/java/com/example/community/article/
+│       ├── controller/ArticleController.java
+│       ├── admin/AdminArticleController.java
+│       ├── service/
+│       ├── mapper/
+│       ├── entity/
+│       │   ├── Article.java
+│       │   └── ArticleContent.java
+│       ├── dto/
+│       ├── vo/
+│       └── enums/ArticleStatus.java
+├── community-app-user/     # 用户端启动模块
+│   ├── pom.xml
+│   └── src/main/
+│       ├── java/com/example/community/
+│       │   └── UserApplication.java
+│       └── resources/
+│           ├── application.yml
+│           ├── application-dev.yml
+│           └── application-prod.yml
 
-<!-- 子模块：干净、无版本号 -->
-<dependencies>
-    <dependency>
-        <groupId>com.google.guava</groupId>
-        <artifactId>guava</artifactId>
-        <!-- 无version，由父POM管控 -->
-    </dependency>
-</dependencies>
 ```
-:::tip 继承的最佳实践
-- 父POM只用`dependencyManagement`，子模块按需声明
-- 不要多层深度继承（A>B>C>D...），配置溯源困难，修改风险高。超过两层应考虑BOM或组合模式
-- 禁止子模块写version；如需特殊版本，应在父POM新增属性
-- 父POM必须是纯配置（packaging=pom）
-:::
-### 聚合
-多模块继承开发存在一个致命问题：
-:::warning
-假设一个项目有 common、service、web 三个模块且存在依赖关系。开发者必须严格按照 common → service → web 的顺序，进入每个目录单独执行 mvn install。一旦顺序错误或漏掉某个模块，后续构建就会因找不到依赖而失败。
-:::
 
-聚合机制应运而生：通过在`父 POM 中声明 <modules>`，Maven 获得了项目的完整结构视图，能够自动计算依赖拓扑、并行调度构建任务，并提供统一的操作入口。
-
-> 继承是为了“统一配置”，那么聚合就是为了“统一构建”。
-
-示例：
-
-```xml
-<!--通过 <packaging>pom</packaging> 的 POM 中的 <modules> 标签实现-->
-<project>
+:::code-group
+```xml [顶层父POM]
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
-    <groupId>com.example</groupId>
-    <artifactId>my-project</artifactId>
-    <version>1.0.0</version>
-    <packaging>pom</packaging> <!-- 必须是pom类型 -->
 
+    <groupId>com.example</groupId>
+    <artifactId>community</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <!-- 父pom的packaging必须为pom，表示此项目仅包含配置，不包含实际的编译代码 -->
+    <packaging>pom</packaging>
+    <name>community</name>
+
+    <!-- <modules>提供聚合功能，聚合就是为了“统一构建”   -->
+    <!-- 通过在`父 POM 中声明 <modules>`，Maven 获得了项目的完整结构视图，能够自动计算依赖拓扑、并行调度构建任务，并提供统一的操作入口。  -->
+    <!-- 此时当你在父 POM 目录下执行 mvn clean install 时，Maven 会启动反应堆（Reactor）执行以下过程：-->
+    <!-- 1. 扫描：读取所有 `<module>` 声明，加载各子模块 POM。-->
+    <!-- 2. 排序：根据模块间 `<dependencies>` 和 `<parent>` 关系，自动生成有向无环图的拓扑排序。你在 `<modules>` 中写的顺序仅供参考，实际构建顺序由依赖关系决定。-->
+    <!-- 3. 执行：按排序结果依次（或并行）执行生命周期阶段。-->
+    <!-- 如果没有modules相关配置，Maven将无法自动识别子模块。。开发者必须严格按照模块间依赖的顺序，进入每个模块单独执行 mvn install。一旦顺序错误或漏掉某个模块，后续构建就会因找不到依赖而失败。   -->
     <modules>
-        <module>common</module>      <!-- 相对路径或GAV坐标 -->
-        <module>user-service</module>
-        <module>order-service</module>
-        <module>../gateway</module>
+        <!-- module值为子模块的相对路径或GAV坐标 -->
+        <module>community-common</module>
+        <module>community-article</module>
+        <module>community-app-user</module>
     </modules>
+
+<!--   配置变量属性，在下方进行引用   -->
+    <properties>
+        <java.version>17</java.version>
+        <maven.compiler.source>17</maven.compiler.source>
+        <maven.compiler.target>17</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+        <spring-boot.version>3.2.5</spring-boot.version>
+        <mybatis-plus.version>3.5.5</mybatis-plus.version>
+        <jjwt.version>0.12.6</jjwt.version>
+        <lombok.version>1.18.30</lombok.version>
+        <flyway.version>10.10.0</flyway.version>
+    </properties>
+
+    <!-- 版本统一管理：子模块声明依赖时无需写版本 -->
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring Boot BOM -->
+            <!-- 注意：这里spring-boot-dependencies代表着spring boot官方的几百种依赖同时被列入管理清单            -->
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- MyBatis-Plus（Spring Boot 3 专用 starter） -->
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
+
+            <!-- JJWT -->
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-api</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-impl</artifactId>
+                <version>${jjwt.version}</version>
+                <scope>runtime</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-jackson</artifactId>
+                <version>${jjwt.version}</version>
+                <scope>runtime</scope>
+            </dependency>
+
+            <!-- Lombok -->
+            <dependency>
+                <groupId>org.projectlombok</groupId>
+                <artifactId>lombok</artifactId>
+                <version>${lombok.version}</version>
+            </dependency>
+
+            <!-- 内部模块：统一在这里管理版本，子模块再依赖下面这些内部模块时无需写 version -->
+            <dependency>
+                <groupId>com.example</groupId>
+                <artifactId>community-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        
+            <dependency>
+                <groupId>com.example</groupId>
+                <artifactId>community-article</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <!-- 子模块共用的插件版本与配置 -->
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.13.0</version>
+                    <configuration>
+                        <source>${java.version}</source>
+                        <target>${java.version}</target>
+                        <parameters>true</parameters>
+                        <annotationProcessorPaths>
+                            <path>
+                                <groupId>org.projectlombok</groupId>
+                                <artifactId>lombok</artifactId>
+                                <version>${lombok.version}</version>
+                            </path>
+                        </annotationProcessorPaths>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <version>${spring-boot.version}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+
+        <!-- 所有子模块统一使用 compiler 插件配置 -->
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
 </project>
 ```
+```xml [通用模块 community-common]
+<!--community-common-->
 
-此时当你在此聚合 POM 目录下执行 mvn clean install 时，Maven 会启动反应堆（Reactor）：
-- 扫描：读取所有 `<module>` 声明，加载各子模块 POM。
-- 排序：根据模块间 `<dependencies>` 和 `<parent>` 关系，自动生成有向无环图的拓扑排序。你在 `<modules>` 中写的顺序仅供参考，实际构建顺序由依赖关系决定。
-- 执行：按排序结果依次（或并行）执行生命周期阶段。
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 设置当前子模块依赖的父模块    -->
+    <parent>
+        <groupId>com.example</groupId>
+        <artifactId>community</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <!--  父模块的 pom.xml 所在路径  -->
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>community-common</artifactId>
+    <packaging>jar</packaging>
+
+    <dependencies>
+        <!-- Web 注解（@RestControllerAdvice 等），会被所有依赖方传递 -->
+        <!-- 注意：这是父pom中spring-boot-dependencies中几百个依赖清单里的其中一个依赖，所以无需写版本号       -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- DTO 校验注解 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+</project>
+```
+```xml [业务模块 community-article]
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.example</groupId>
+        <artifactId>community</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>community-article</artifactId>
+    <packaging>jar</packaging>
+
+    <dependencies>
+        <!-- 基础 -->
+        <dependency>
+            <groupId>com.example</groupId>
+            <artifactId>community-common</artifactId>
+        </dependency>
+        
+        <!-- 持久化：实体注解（@TableName/@TableId/@EnumValue）和 BaseMapper -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+</project>
+```
+```xml [启动模块 community-app-user]
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.example</groupId>
+        <artifactId>community</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>community-app-user</artifactId>
+    <packaging>jar</packaging>
+
+    <dependencies>
+
+        <dependency>
+            <groupId>com.example</groupId>
+            <artifactId>community-article</artifactId>
+        </dependency>
+
+        <!-- Spring Boot 启动依赖 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 只有启动模块才需要 repackage 成可执行 jar -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+:::
+:::tip 多模块架构最佳实践
+- 父POM必须是纯配置（packaging=pom）
+- `父POM只用dependencyManagement，子模块按需声明`：父 POM 中直接声明的 `<dependencies>` 会被所有子模块无条件继承。如果父 POM 引入了 spring-boot-starter-web，那么即使是一个纯工具类模块也会被迫携带 Web 相关依赖。这是导致项目臃肿和循环依赖的头号元凶。
+- 不要多层深度继承（A>B>C>D...），配置溯源困难，修改风险高。超过两层应考虑BOM或组合模式
+- 禁止子模块写version；如需特殊版本，应在父POM新增属性
+
+:::
+
 
 ### 私服
 
@@ -1352,7 +1601,7 @@ public class MailProperties {}
 
 
 
-### application配置文件
+### application 配置文件
 
 `YAML` 和 `Properties` 是 Spring Boot 支持的两种核心配置格式。
 
@@ -1457,71 +1706,6 @@ app.upload.max-sizes[2]=100MB
 ```
 :::
 
-
-#### 环境变量
-
-日常开发中，推荐使用`${}`来为application.yml文件中的一些重要敏感参数配置变量。 Spring Boot 启动时会自动去运行环境中查找同名变量并替换。
-
-示例：
-
-```yaml
-# application.yml
-
-spring :
-  application:
-      name: mybatis-test
-  profiles:
-    active: dev
-  # 配置数据库
-  datasource:
-    url: jdbc:mysql://localhost:3306/sys
-    username: root
-    # 这里不写死，配置文件会从环境变量中获取
-    password: ${MYSQL_PASSWORD}
-    driver-class-name: com.mysql.cj.jdbc.Driver
-```
-
-如何配置环境变量：
-
-:::code-group
-```text [本地开发(IntelliJ IDEA) ]
-1.点击 IDEA 顶部工具栏的 运行配置下拉框 → Edit Configurations...
-2.选中你的 Spring Boot 启动类
-3.找到 Environment variables 输入框（如果没有显示，点击 "Modify options" → 勾选 "Environment variables"）
-4. 点击右侧的 📄 图标打开编辑器，添加键值对：
-    MYSQL_PASSWORD=xxx
-
-```
-```bash [测试环境]
-# 当你把项目打成 jar 包运行时，通过命令行传入：
-
-# Linux / Mac平台
-# 临时生效（仅当前终端会话）
-export MYSQL_PASSWORD=xxx
-java -jar myapp.jar
-# 或者写成一行（更简洁）
-MYSQL_PASSWORD=xxx java -jar myapp.jar
-
-# Windows PowerShell平台
-$env:MYSQL_PASSWORD="xxx"
-java -jar myapp.jar
-
-
-# Windows CMD平台
-set MYSQL_PASSWORD=xxx
-java -jar myapp.jar
-```
-```bash [Docker部署(生产环境)]
-# docker-compose.yml
-services:
-  app:
-    image: myapp:latest
-    environment:
-      - MYSQL_PASSWORD=${QQ_MAIL_AUTH_CODE}   # 从宿主机.env文件读取 或者写成具体值
-      - ALIBABA_CLOUD_ACCESS_KEY_ID=xxxx
-```
-:::
-
 :::warning 注意
 
 - 新项目推荐使用`yml（yaml）格式`，yml格式比properties格式更简洁
@@ -1530,7 +1714,6 @@ services:
 - yml格式中的字段值以`0开头`的数值会被识别为八进制值，请修改为字符串类型。
 
 :::
-
 
 #### 参数配置化
 
@@ -1575,6 +1758,131 @@ public class AliyunOSSUtils {
     private String accessKeySecret;
 }
 ```
+
+#### 不同环境的配置文件
+
+:::code-group
+```yml [公共配置 application.yml]
+# application.yml
+# 存放所有环境共享的配置，以及一个安全的默认激活环境（通常为 dev）
+
+spring:
+  profiles:
+    active: dev          # 默认激活 dev，本地启动无需额外参数
+  application:
+    name: community-app
+
+# 公共配置示例
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+```
+```yml [开发环境 application-dev.yml]
+#  application-dev.yml
+server:
+  port: 8080
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/community_dev
+    username: dev_user
+    password: dev_password
+  jpa:
+    show-sql: true
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+logging:
+  level:
+    com.example.community: DEBUG
+
+```
+```yml [生产环境 application-prod.yml]
+#  application-prod.yml
+server:
+  port: 8080
+spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST}:3306/community_prod
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}    # 从环境变量读取
+  jpa:
+    show-sql: false             # 生产关闭 SQL 打印
+    hibernate:
+      ddl-auto: validate        # 禁止自动改表结构
+logging:
+  level:
+    root: INFO                  # 日志级别收敛
+    com.example.community: WARN
+```
+:::
+
+如何配置激活Profile和环境变量：
+
+:::code-group
+```bash [场景1：命令行参数]
+# 当你把项目打成 jar 包运行时，通过命令行传入：
+
+# 方式1：JVM 系统属性 (-D)配合 Spring参数（--）
+# -D后面紧跟变量key，斜杠表示续行符，当前这条命令还没结束。也可去掉写成一行
+
+java -DDB_HOST=localhost -DDB_USER=dev_user \
+     -jar app.jar --spring.profiles.active=dev
+
+# 方式2：所有变量都使用Spring参数传入
+java -jar app.jar \
+  --spring.profiles.active=prod \
+  --DB_HOST=prod-db.internal \
+  --DB_USER=community_admin
+
+# 方式3：在命令前设置临时环境变量 (Linux/macOS)
+DB_HOST=localhost DB_USER=dev_user \
+  java -jar app.jar --spring.profiles.active=dev
+  
+  
+
+```
+```yml [场景2：容器化部署（Docker等）]
+# 第一种：Docker 运行时直接注入
+docker run -d \
+  -e SPRING_PROFILES_ACTIVE=prod \
+  -e DB_HOST=prod-db.internal \
+  -e DB_USER=community_admin \
+  -e DB_PASSWORD=your_prod_password \
+  community-app:latest
+  
+  
+# 第二种：Docker Compose场景下docker-compose.yml
+services:
+  backend:
+    image: community-app:latest
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      - DB_HOST=prod-db.internal
+      - DB_USER=community_admin
+      - DB_PASSWORD=${DB_PASSWORD} # 从宿主机环境或 .env 文件读取或写成具体值
+      
+# 第三种：K8s场景下kube.yaml
+env:
+  - name: SPRING_PROFILES_ACTIVE
+    value: "prod"
+  - name: DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: db-secret
+        key: password
+```
+:::
+> 使用以上方式激活Profile并应用环境变量后，Spring Boot会自动加载对应的配置文件。例如，激活`dev`环境后，Spring Boot会加载`application-dev.yml`文件中的配置并自动以application.yml为公共基础配置，如有冲突，则以`application-dev.yml`中的配置为准。
+
+:::warning 注意
+- **环境变量优先级从高到低**：`命令行参数 (--xxx) ， OS 环境变量 (export / -e) ， JVM 系统属性 (-D) ，配置文件`
+- **避免环境变量名冲突**：Spring 将环境变量（如 DB_HOST）映射到 db.host 属性。如果同时存在 -Ddb.host 或 --db.host，后者会覆盖前者。
+- **Profile 名称一致性**：环境变量 SPRING_PROFILES_ACTIVE=prod 激活的是 application-prod.yml，必须确保文件名与值完全匹配（包括大小写和连字符）。
+- **敏感信息不入库**：如数据库密码、密钥等敏感信息，不要直接写在配置文件中，应该使用环境变量或配置中心进行管理。
+:::
+
+
+
 
 ### 处理跨域
 
